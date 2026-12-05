@@ -95,7 +95,7 @@ export default function App() {
     if (cloud && supabase) {
       const { data, error } = await supabase.from('vehicles').insert({ vehicle_number: number, user_id: user.id }).select().single()
       if (error) { setNotice(error.message); return }
-      setVehicles(old => [...old, data])
+      setVehicles(old => [...old, data]); v.id = data.id
     } else setVehicles(old => [...old, v])
     setVehicleNumber(''); setModal(null); setActive(v.id)
   }
