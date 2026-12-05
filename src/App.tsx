@@ -10,7 +10,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const supabase: SupabaseClient | null = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 const starter = ['3127', '4757', '4625', '7543']
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => { const d = new Date(); const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return local.toISOString().slice(0, 10) }
 const uid = () => crypto.randomUUID()
 const readLocal = () => { try { return JSON.parse(localStorage.getItem(STORAGE) || '{"vehicles":[],"entries":[]}') as { vehicles: Vehicle[]; entries: Entry[] } } catch { return { vehicles: [], entries: [] } } }
 
@@ -24,6 +24,7 @@ export default function App() {
   const [vehicleNumber, setVehicleNumber] = useState('')
   const [form, setForm] = useState({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
   const [user, setUser] = useState<any>(null)
+  const [authReady, setAuthReady] = useState(!supabase)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [authOpen, setAuthOpen] = useState(false)
@@ -43,8 +44,15 @@ export default function App() {
       setLocalReady(true)
       return
     }
-    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null))
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setNotice(error.message)
+      setUser(data.session?.user ?? null)
+      setAuthReady(true)
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null)
+      setAuthReady(true)
+    })
     return () => listener.subscription.unsubscribe()
   }, [])
 
@@ -110,16 +118,26 @@ export default function App() {
   async function saveEntry() {
     if (!active || !form.entry_date || !form.route_name.trim() || !form.driver.trim()) return
     setBusy(true); setNotice('')
-    if (cloud && supabase) {
-      const payload = { ...form, vehicle_id: active, user_id: user.id }
-      const result = editing ? await supabase.from('route_entries').update(payload).eq('id', editing.id).select().single() : await supabase.from('route_entries').insert(payload).select().single()
-      if (result.error) setNotice(result.error.message)
-      else setEntries(old => editing ? old.map(e => e.id === editing.id ? result.data : e) : [result.data, ...old])
-    } else {
-      const item: Entry = { ...form, vehicle_id: active, id: editing?.id || uid() }
-      setEntries(old => editing ? old.map(e => e.id === editing.id ? item : e) : [item, ...old])
+    try {
+      if (cloud && supabase) {
+        const payload = { ...form, vehicle_id: active, user_id: user.id }
+        const result = editing
+          ? await supabase.from('route_entries').update(payload).eq('id', editing.id).select().single()
+          : await supabase.from('route_entries').insert(payload).select().single()
+        if (result.error) throw result.error
+        setEntries(old => editing ? old.map(e => e.id === editing.id ? result.data : e) : [result.data, ...old])
+      } else {
+        const item: Entry = { ...form, vehicle_id: active, id: editing?.id || uid() }
+        setEntries(old => editing ? old.map(e => e.id === editing.id ? item : e) : [item, ...old])
+      }
+      setModal(null)
+      setEditing(null)
+      setForm({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not save this entry. Please try again.')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false); setModal(null); setEditing(null); setForm({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
   }
   async function deleteEntry(entry: Entry) {
     if (!confirm('Delete this route entry? This cannot be undone.')) return
@@ -142,10 +160,10 @@ export default function App() {
   const setField = (key: keyof typeof form, value: string) => setForm(old => ({ ...old, [key]: value }))
 
   return <div className="app-shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark"><BusFront size={23}/></div><div><strong>AKP LOG BOOK</strong><span>SEETHA ROADLINES</span></div></div><div className="top-actions"><span className="storage-status"><span className={cloud ? 'dot online' : 'dot'} />{cloud ? 'Cloud sync' : 'This device'}</span>{supabase ? user ? <button className="icon-btn" title="Sign out" onClick={() => supabase.auth.signOut()}><LogOut size={18}/></button> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><LogIn size={16}/> Sign in</button> : null}</div></header>
+    <header className="topbar"><div className="brand"><div className="brand-mark"><BusFront size={23}/></div><div><strong>AKP LOG BOOK</strong><span>SEETHA ROADLINES</span></div></div><div className="top-actions"><span className="storage-status"><span className={cloud ? 'dot online' : 'dot'} />{cloud ? 'Cloud sync' : supabase ? 'Sign in to sync' : 'This device'}</span>{supabase ? user ? <button className="icon-btn" title="Sign out" onClick={() => supabase.auth.signOut()}><LogOut size={18}/></button> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><LogIn size={16}/> Sign in</button> : null}</div></header>
     <main className="main">
       {notice && <div className="notice">{notice}<button onClick={() => setNotice('')}><X size={15}/></button></div>}
-      {!current ? <>
+      {!authReady ? <section className="cloud-gate"><div className="eyebrow">PLEASE WAIT</div><h2>Opening your logbook…</h2><p>Checking your saved session.</p></section> : supabase && !user ? <section className="cloud-gate"><div className="cloud-gate-icon"><Cloud size={28}/></div><div className="eyebrow">SECURE CLOUD LOGBOOK</div><h2>Sign in once to open your fleet</h2><p>Your records are stored safely in Supabase. Sign in with the same account on each device. Your session is remembered after refreshing, so you normally won't need to sign in again on this browser.</p><button className="primary-btn" onClick={() => setAuthOpen(true)}><LogIn size={17}/> Sign in to continue</button></section> : !current ? <>
         <section className="hero"><div className="eyebrow">FLEET MANAGEMENT</div><h1>Your fleet,<br/><em>well documented.</em></h1><p>Keep every route, driver and daily movement in one simple logbook.</p><div className="hero-art"><div className="road-line"/><Truck size={104} strokeWidth={1.15}/></div></section>
         <div className="section-heading"><div><div className="eyebrow">YOUR FLEET</div><h2>Vehicles <span className="count">{vehicles.length}</span></h2></div><button className="primary-btn" onClick={() => setModal('vehicle')}><Plus size={18}/> Add vehicle</button></div>
         <div className="search-wrap"><Search size={18}/><input placeholder="Search vehicle number..." value={query} onChange={e => setQuery(e.target.value)}/></div>
@@ -160,7 +178,7 @@ export default function App() {
         <div className="section-heading entries-heading"><div><div className="eyebrow">RECORDS</div><h2>Route entries</h2></div><button className="primary-btn" onClick={() => {setEditing(null);setForm({entry_date:today(),route_name:'',driver:'',route_boy:''});setModal('entry')}}><Plus size={18}/> Add entry</button></div>
         <div className="toolbar"><div className="search-wrap"><Search size={18}/><input placeholder="Search route, driver or date..." value={query} onChange={e => setQuery(e.target.value)}/></div><div className="export-actions"><button className="export-btn" onClick={pdfExport} disabled={!currentEntries.length}><FileText size={16}/> PDF</button><button className="export-btn" onClick={csvExport} disabled={!currentEntries.length}><FileSpreadsheet size={16}/> CSV</button></div></div>
         <div className="table-card"><div className="table-scroll"><table><thead><tr><th>DATE</th><th>ROUTE NAME</th><th>DRIVER</th><th>ROUTE BOY</th><th></th></tr></thead><tbody>{filteredEntries.map(e => <tr key={e.id}><td className="date-cell">{new Date(e.entry_date+'T00:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</td><td>{e.route_name}</td><td>{e.driver}</td><td>{e.route_boy || '—'}</td><td><div className="row-actions"><button title="Edit" onClick={() => openEdit(e)}><Pencil size={15}/></button><button title="Delete" onClick={() => deleteEntry(e)}><Trash2 size={15}/></button></div></td></tr>)}</tbody></table></div>{!filteredEntries.length && <div className="empty-state"><div><Route size={26}/></div><strong>{query ? 'No matching entries' : 'No route entries yet'}</strong><p>{query ? 'Try another search term.' : 'Add the first route record for this vehicle.'}</p>{!query && <button className="primary-btn" onClick={() => setModal('entry')}><Plus size={17}/> Add first entry</button>}</div>}</div>
-        <p className="retention-note">Records older than one year are automatically removed when the logbook loads.</p>
+        <p className="retention-note">Records older than one year are automatically removed.</p>
       </>}
       <footer><span>AKP LOG BOOK <b>·</b> SEETHA ROADLINES</span><span>Simple records. Smoother journeys.</span></footer>
     </main>
