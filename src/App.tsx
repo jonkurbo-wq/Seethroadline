@@ -1,0 +1,165 @@
+import { useEffect, useMemo, useState } from 'react'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import jsPDF from 'jspdf'
+import { ArrowLeft, BusFront, Plus, Search, Download, FileSpreadsheet, FileText, Pencil, Trash2, X, LogIn, LogOut, Cloud, HardDrive, CalendarDays, Route, Users, Truck } from 'lucide-react'
+
+type Vehicle = { id: string; vehicle_number: string; created_at?: string }
+type Entry = { id: string; vehicle_id: string; entry_date: string; route_name: string; driver: string; route_boy: string }
+const STORAGE = 'akp-seetha-roadlines-v1'
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+const supabase: SupabaseClient | null = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
+const starter = ['3127', '4757', '4625', '7543']
+const today = () => new Date().toISOString().slice(0, 10)
+const uid = () => crypto.randomUUID()
+const readLocal = () => { try { return JSON.parse(localStorage.getItem(STORAGE) || '{"vehicles":[],"entries":[]}') as { vehicles: Vehicle[]; entries: Entry[] } } catch { return { vehicles: [], entries: [] } } }
+
+export default function App() {
+  const [vehicles, setVehicles] = useState<Vehicle[]>([])
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [active, setActive] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [modal, setModal] = useState<'vehicle' | 'entry' | null>(null)
+  const [editing, setEditing] = useState<Entry | null>(null)
+  const [vehicleNumber, setVehicleNumber] = useState('')
+  const [form, setForm] = useState({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
+  const [user, setUser] = useState<any>(null)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [authOpen, setAuthOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const cloud = !!supabase && !!user
+
+  useEffect(() => {
+    if (!supabase) {
+      const data = readLocal()
+      const vs = data.vehicles.length ? data.vehicles : starter.map(vehicle_number => ({ id: uid(), vehicle_number }))
+      const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
+      const kept = data.entries.filter(e => new Date(e.entry_date + 'T00:00:00') >= cutoff)
+      setVehicles(vs); setEntries(kept)
+      localStorage.setItem(STORAGE, JSON.stringify({ vehicles: vs, entries: kept }))
+      return
+    }
+    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null))
+    return () => listener.subscription.unsubscribe()
+  }, [])
+
+  useEffect(() => {
+    if (!cloud || !supabase) return
+    let cancelled = false
+    ;(async () => {
+      setBusy(true)
+      const [v, e] = await Promise.all([supabase!.from('vehicles').select('*').order('vehicle_number'), supabase!.from('route_entries').select('*').order('entry_date', { ascending: false })])
+      if (cancelled) return
+      if (v.error || e.error) setNotice(v.error?.message || e.error?.message || 'Could not load cloud data')
+      else {
+        const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
+        const expired = (e.data || []).filter(x => new Date(x.entry_date + 'T00:00:00') < cutoff)
+        if (expired.length) await supabase!.from('route_entries').delete().in('id', expired.map(x => x.id))
+        setVehicles(v.data || []); setEntries((e.data || []).filter(x => !expired.some(z => z.id === x.id)))
+      }
+      setBusy(false)
+    })()
+    return () => { cancelled = true }
+  }, [cloud, user?.id])
+
+  useEffect(() => { if (!cloud) localStorage.setItem(STORAGE, JSON.stringify({ vehicles, entries })) }, [vehicles, entries, cloud])
+  const current = vehicles.find(v => v.id === active)
+  const visibleVehicles = vehicles.filter(v => v.vehicle_number.toLowerCase().includes(query.toLowerCase()))
+  const currentEntries = useMemo(() => entries.filter(e => e.vehicle_id === active).sort((a,b) => b.entry_date.localeCompare(a.entry_date)), [entries, active])
+  const filteredEntries = currentEntries.filter(e => [e.entry_date, e.route_name, e.driver, e.route_boy].join(' ').toLowerCase().includes(query.toLowerCase()))
+  const stats = { total: currentEntries.length, month: currentEntries.filter(e => e.entry_date.slice(0,7) === today().slice(0,7)).length, drivers: new Set(currentEntries.map(e => e.driver.trim()).filter(Boolean)).size }
+
+  async function refreshCloud() {
+    if (!supabase || !user) return
+    const [v,e] = await Promise.all([supabase.from('vehicles').select('*').order('vehicle_number'), supabase.from('route_entries').select('*').order('entry_date', { ascending: false })])
+    if (v.error || e.error) throw new Error(v.error?.message || e.error?.message)
+    setVehicles(v.data || []); setEntries(e.data || [])
+  }
+  async function signIn(signUp = false) {
+    if (!supabase) return
+    setBusy(true); setNotice('')
+    const result = signUp ? await supabase.auth.signUp({ email, password }) : await supabase.auth.signInWithPassword({ email, password })
+    if (result.error) setNotice(result.error.message)
+    else if (signUp && !result.data.session) setNotice('Account created. Check your email to confirm, then sign in.')
+    else { setUser(result.data.user); setAuthOpen(false); setNotice('') }
+    setBusy(false)
+  }
+  async function addVehicle() {
+    const number = vehicleNumber.trim().toUpperCase()
+    if (!number) return
+    if (vehicles.some(v => v.vehicle_number.toUpperCase() === number)) { setNotice('That vehicle already exists.'); return }
+    const v: Vehicle = { id: uid(), vehicle_number: number }
+    if (cloud && supabase) {
+      const { data, error } = await supabase.from('vehicles').insert({ vehicle_number: number, user_id: user.id }).select().single()
+      if (error) { setNotice(error.message); return }
+      setVehicles(old => [...old, data])
+    } else setVehicles(old => [...old, v])
+    setVehicleNumber(''); setModal(null); setActive(v.id)
+  }
+  async function saveEntry() {
+    if (!active || !form.entry_date || !form.route_name.trim() || !form.driver.trim()) return
+    setBusy(true); setNotice('')
+    if (cloud && supabase) {
+      const payload = { ...form, vehicle_id: active, user_id: user.id }
+      const result = editing ? await supabase.from('route_entries').update(payload).eq('id', editing.id).select().single() : await supabase.from('route_entries').insert(payload).select().single()
+      if (result.error) setNotice(result.error.message)
+      else setEntries(old => editing ? old.map(e => e.id === editing.id ? result.data : e) : [result.data, ...old])
+    } else {
+      const item: Entry = { ...form, vehicle_id: active, id: editing?.id || uid() }
+      setEntries(old => editing ? old.map(e => e.id === editing.id ? item : e) : [item, ...old])
+    }
+    setBusy(false); setModal(null); setEditing(null); setForm({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
+  }
+  async function deleteEntry(entry: Entry) {
+    if (!confirm('Delete this route entry? This cannot be undone.')) return
+    if (cloud && supabase) { const { error } = await supabase.from('route_entries').delete().eq('id', entry.id); if (error) { setNotice(error.message); return } }
+    setEntries(old => old.filter(e => e.id !== entry.id))
+  }
+  function openEdit(e: Entry) { setEditing(e); setForm({ entry_date: e.entry_date, route_name: e.route_name, driver: e.driver, route_boy: e.route_boy }); setModal('entry') }
+  function csvExport() {
+    const rows = [['Date','Route Name','Driver','Route Boy'], ...currentEntries.map(e => [e.entry_date,e.route_name,e.driver,e.route_boy])]
+    const csv = rows.map(row => row.map(v => '"' + String(v ?? '').replace(/"/g,'""') + '"').join(',')).join('\r\n')
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type:'text/csv;charset=utf-8'})); a.download = `AKP-${current?.vehicle_number}-logbook.csv`; a.click(); URL.revokeObjectURL(a.href)
+  }
+  function pdfExport() {
+    if (!current) return
+    const doc = new jsPDF(); doc.setFontSize(18); doc.text('AKP LOG BOOK', 14, 18); doc.setFontSize(11); doc.text('SEETHA ROADLINES', 14, 26); doc.text(`Vehicle Number: ${current.vehicle_number}`, 14, 36)
+    let y = 48; doc.setFontSize(10); doc.text('Date',14,y); doc.text('Route Name',42,y); doc.text('Driver',105,y); doc.text('Route Boy',153,y); y += 7; doc.line(14,y-4,196,y-4)
+    currentEntries.forEach(e => { if (y > 275) { doc.addPage(); y = 20 } doc.text(e.entry_date,14,y); doc.text(doc.splitTextToSize(e.route_name,58)[0] || '',42,y); doc.text(doc.splitTextToSize(e.driver,43)[0] || '',105,y); doc.text(doc.splitTextToSize(e.route_boy,40)[0] || '',153,y); y += 8 })
+    doc.save(`AKP-${current.vehicle_number}-logbook.pdf`)
+  }
+  const setField = (key: keyof typeof form, value: string) => setForm(old => ({ ...old, [key]: value }))
+
+  return <div className="app-shell">
+    <header className="topbar"><div className="brand"><div className="brand-mark"><BusFront size={23}/></div><div><strong>AKP LOG BOOK</strong><span>SEETHA ROADLINES</span></div></div><div className="top-actions"><span className="storage-status"><span className={cloud ? 'dot online' : 'dot'} />{cloud ? 'Cloud sync' : 'This device'}</span>{supabase ? user ? <button className="icon-btn" title="Sign out" onClick={() => supabase.auth.signOut()}><LogOut size={18}/></button> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><LogIn size={16}/> Sign in</button> : null}</div></header>
+    <main className="main">
+      {notice && <div className="notice">{notice}<button onClick={() => setNotice('')}><X size={15}/></button></div>}
+      {!current ? <>
+        <section className="hero"><div className="eyebrow">FLEET MANAGEMENT</div><h1>Your fleet,<br/><em>well documented.</em></h1><p>Keep every route, driver and daily movement in one simple logbook.</p><div className="hero-art"><div className="road-line"/><Truck size={104} strokeWidth={1.15}/></div></section>
+        <div className="section-heading"><div><div className="eyebrow">YOUR FLEET</div><h2>Vehicles <span className="count">{vehicles.length}</span></h2></div><button className="primary-btn" onClick={() => setModal('vehicle')}><Plus size={18}/> Add vehicle</button></div>
+        <div className="search-wrap"><Search size={18}/><input placeholder="Search vehicle number..." value={query} onChange={e => setQuery(e.target.value)}/></div>
+        <div className="vehicle-grid">{visibleVehicles.map((v,i) => <button className="vehicle-card" key={v.id} onClick={() => {setActive(v.id);setQuery('')}}><div className="vehicle-card-top"><span className="vehicle-icon"><BusFront size={22}/></span><span className="arrow">↗</span></div><strong>{v.vehicle_number}</strong><span className="vehicle-caption">VEHICLE LOGBOOK</span><div className="vehicle-card-bottom"><span>Open logbook</span><span>→</span></div></button>)}
+          <button className="add-card" onClick={() => setModal('vehicle')}><span><Plus size={24}/></span><strong>Add new vehicle</strong><small>Create another vehicle logbook</small></button>
+        </div>
+        {!vehicles.length && <p className="empty">No vehicles yet. Add your first vehicle to begin.</p>}
+      </> : <>
+        <button className="back-link" onClick={() => {setActive(null);setQuery('')}}><ArrowLeft size={17}/> All vehicles</button>
+        <section className="vehicle-hero"><div><div className="eyebrow">VEHICLE LOGBOOK</div><h1>{current.vehicle_number}</h1><p>Daily route & crew records</p></div><div className="big-bus"><BusFront size={74} strokeWidth={1.2}/></div></section>
+        <div className="stats-grid"><div className="stat"><span><Route size={17}/></span><strong>{stats.total}</strong><small>Total entries</small></div><div className="stat"><span><CalendarDays size={17}/></span><strong>{stats.month}</strong><small>This month</small></div><div className="stat"><span><Users size={17}/></span><strong>{stats.drivers}</strong><small>Drivers recorded</small></div></div>
+        <div className="section-heading entries-heading"><div><div className="eyebrow">RECORDS</div><h2>Route entries</h2></div><button className="primary-btn" onClick={() => {setEditing(null);setForm({entry_date:today(),route_name:'',driver:'',route_boy:''});setModal('entry')}}><Plus size={18}/> Add entry</button></div>
+        <div className="toolbar"><div className="search-wrap"><Search size={18}/><input placeholder="Search route, driver or date..." value={query} onChange={e => setQuery(e.target.value)}/></div><div className="export-actions"><button className="export-btn" onClick={pdfExport} disabled={!currentEntries.length}><FileText size={16}/> PDF</button><button className="export-btn" onClick={csvExport} disabled={!currentEntries.length}><FileSpreadsheet size={16}/> CSV</button></div></div>
+        <div className="table-card"><div className="table-scroll"><table><thead><tr><th>DATE</th><th>ROUTE NAME</th><th>DRIVER</th><th>ROUTE BOY</th><th></th></tr></thead><tbody>{filteredEntries.map(e => <tr key={e.id}><td className="date-cell">{new Date(e.entry_date+'T00:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</td><td>{e.route_name}</td><td>{e.driver}</td><td>{e.route_boy || '—'}</td><td><div className="row-actions"><button title="Edit" onClick={() => openEdit(e)}><Pencil size={15}/></button><button title="Delete" onClick={() => deleteEntry(e)}><Trash2 size={15}/></button></div></td></tr>)}</tbody></table></div>{!filteredEntries.length && <div className="empty-state"><div><Route size={26}/></div><strong>{query ? 'No matching entries' : 'No route entries yet'}</strong><p>{query ? 'Try another search term.' : 'Add the first route record for this vehicle.'}</p>{!query && <button className="primary-btn" onClick={() => setModal('entry')}><Plus size={17}/> Add first entry</button>}</div>}</div>
+        <p className="retention-note">Records older than one year are automatically removed when the logbook loads.</p>
+      </>}
+      <footer><span>AKP LOG BOOK <b>·</b> SEETHA ROADLINES</span><span>Simple records. Smoother journeys.</span></footer>
+    </main>
+    {modal && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setModal(null)}}><div className="modal"><div className="modal-head"><div><div className="eyebrow">{modal === 'vehicle' ? 'FLEET SETUP' : 'DAILY RECORD'}</div><h2>{modal === 'vehicle' ? 'Add a vehicle' : editing ? 'Edit route entry' : 'New route entry'}</h2></div><button className="icon-btn" onClick={() => setModal(null)}><X size={20}/></button></div>
+      {modal === 'vehicle' ? <><label>Vehicle number</label><input className="field" autoFocus placeholder="e.g. KA 01 AB 1234" value={vehicleNumber} onChange={e => setVehicleNumber(e.target.value)} onKeyDown={e => e.key==='Enter' && addVehicle()}/><p className="field-hint">Use the vehicle registration number or your fleet number.</p><button className="primary-btn full" onClick={addVehicle}><Plus size={17}/> Create vehicle logbook</button></> : <><label>Date</label><input className="field" type="date" value={form.entry_date} onChange={e => setField('entry_date',e.target.value)}/><label>Route name</label><input className="field" placeholder="Enter route name" value={form.route_name} onChange={e => setField('route_name',e.target.value)}/><label>Driver</label><input className="field" placeholder="Enter driver name" value={form.driver} onChange={e => setField('driver',e.target.value)}/><label>Route boy</label><input className="field" placeholder="Enter route boy name" value={form.route_boy} onChange={e => setField('route_boy',e.target.value)}/><button className="primary-btn full" disabled={busy || !form.route_name.trim() || !form.driver.trim()} onClick={saveEntry}>{busy ? 'Saving...' : editing ? 'Save changes' : 'Save route entry'}</button></>}
+    </div></div>}
+    {authOpen && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setAuthOpen(false)}}><div className="modal"><div className="modal-head"><div><div className="eyebrow">CLOUD STORAGE</div><h2>Sign in to sync</h2></div><button className="icon-btn" onClick={() => setAuthOpen(false)}><X size={20}/></button></div><p className="field-hint">Create an account or sign in to keep your logbook synced across devices.</p><label>Email</label><input className="field" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/><label>Password</label><input className="field" type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 6 characters"/><button className="primary-btn full" disabled={busy || !email || password.length<6} onClick={() => signIn(false)}><LogIn size={16}/> Sign in</button><button className="text-btn" disabled={busy || !email || password.length<6} onClick={() => signIn(true)}>Create a new account</button></div></div>}
+    {busy && <div className="sync-indicator"><Cloud size={14}/> Syncing…</div>}
+  </div>
+}
