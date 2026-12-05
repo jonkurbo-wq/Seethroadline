@@ -57,10 +57,16 @@ export default function App() {
       if (cancelled) return
       if (v.error || e.error) setNotice(v.error?.message || e.error?.message || 'Could not load cloud data')
       else {
+        let cloudVehicles = v.data || []
+        if (!cloudVehicles.length) {
+          const seeded = await supabase!.from('vehicles').insert(starter.map(vehicle_number => ({ vehicle_number, user_id: user.id }))).select()
+          if (seeded.error) setNotice(seeded.error.message)
+          else cloudVehicles = seeded.data || []
+        }
         const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
         const expired = (e.data || []).filter(x => new Date(x.entry_date + 'T00:00:00') < cutoff)
         if (expired.length) await supabase!.from('route_entries').delete().in('id', expired.map(x => x.id))
-        setVehicles(v.data || []); setEntries((e.data || []).filter(x => !expired.some(z => z.id === x.id)))
+        setVehicles(cloudVehicles); setEntries((e.data || []).filter(x => !expired.some(z => z.id === x.id)))
       }
       setBusy(false)
     })()
