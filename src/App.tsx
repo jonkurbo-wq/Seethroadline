@@ -74,7 +74,7 @@ export default function App() {
 
         // Bring forward any records previously saved in this browser before cloud sync was configured.
         const localData = readLocal()
-        if (localData.entries.length && cloudVehicles.length) {
+        if ((localData.vehicles.length || localData.entries.length) && cloudVehicles.length) {
           const vehicleMap = new Map(cloudVehicles.map(vehicle => [vehicle.vehicle_number.toUpperCase(), vehicle.id]))
           let migrationError: string | null = null
           for (const localVehicle of localData.vehicles) {
