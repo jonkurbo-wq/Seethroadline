@@ -28,6 +28,7 @@ export default function App() {
   const [password, setPassword] = useState('')
   const [authOpen, setAuthOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [localReady, setLocalReady] = useState(false)
   const [notice, setNotice] = useState('')
   const cloud = !!supabase && !!user
 
@@ -39,6 +40,7 @@ export default function App() {
       const kept = data.entries.filter(e => new Date(e.entry_date + 'T00:00:00') >= cutoff)
       setVehicles(vs); setEntries(kept)
       localStorage.setItem(STORAGE, JSON.stringify({ vehicles: vs, entries: kept }))
+      setLocalReady(true)
       return
     }
     supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
@@ -65,7 +67,7 @@ export default function App() {
     return () => { cancelled = true }
   }, [cloud, user?.id])
 
-  useEffect(() => { if (!cloud) localStorage.setItem(STORAGE, JSON.stringify({ vehicles, entries })) }, [vehicles, entries, cloud])
+  useEffect(() => { if (!supabase && localReady) localStorage.setItem(STORAGE, JSON.stringify({ vehicles, entries })) }, [vehicles, entries, cloud, localReady])
   const current = vehicles.find(v => v.id === active)
   const visibleVehicles = vehicles.filter(v => v.vehicle_number.toLowerCase().includes(query.toLowerCase()))
   const currentEntries = useMemo(() => entries.filter(e => e.vehicle_id === active).sort((a,b) => b.entry_date.localeCompare(a.entry_date)), [entries, active])
