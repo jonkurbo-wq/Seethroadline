@@ -71,10 +71,42 @@ export default function App() {
           if (seeded.error) setNotice(seeded.error.message)
           else cloudVehicles = seeded.data || []
         }
+
+        // Bring forward any records previously saved in this browser before cloud sync was configured.
+        const localData = readLocal()
+        if (localData.entries.length && cloudVehicles.length) {
+          const vehicleMap = new Map(cloudVehicles.map(vehicle => [vehicle.vehicle_number.toUpperCase(), vehicle.id]))
+          let migrationError: string | null = null
+          for (const localVehicle of localData.vehicles) {
+            if (!vehicleMap.has(localVehicle.vehicle_number.toUpperCase())) {
+              const created = await supabase!.from('vehicles')
+                .insert({ vehicle_number: localVehicle.vehicle_number, user_id: user.id })
+                .select().single()
+              if (created.error) { migrationError = created.error.message; break }
+              vehicleMap.set(localVehicle.vehicle_number.toUpperCase(), created.data.id)
+              cloudVehicles = [...cloudVehicles, created.data]
+            }
+          }
+          if (!migrationError) {
+            const migrated = localData.entries.flatMap(entry => {
+              const vehicleId = vehicleMap.get((localData.vehicles.find(vehicle => vehicle.id === entry.vehicle_id)?.vehicle_number || '').toUpperCase())
+              return vehicleId ? [{ user_id: user.id, vehicle_id: vehicleId, entry_date: entry.entry_date, route_name: entry.route_name, driver: entry.driver, route_boy: entry.route_boy || '' }] : []
+            })
+            if (migrated.length) {
+              const inserted = await supabase!.from('route_entries').insert(migrated)
+              if (inserted.error) migrationError = inserted.error.message
+            }
+          }
+          if (migrationError) setNotice('Your earlier device records could not all be moved: ' + migrationError)
+          else localStorage.removeItem(STORAGE)
+        }
+
         const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
         const expired = (e.data || []).filter(x => new Date(x.entry_date + 'T00:00:00') < cutoff)
         if (expired.length) await supabase!.from('route_entries').delete().in('id', expired.map(x => x.id))
-        setVehicles(cloudVehicles); setEntries((e.data || []).filter(x => !expired.some(z => z.id === x.id)))
+        const refreshed = await supabase!.from('route_entries').select('*').order('entry_date', { ascending: false })
+        if (refreshed.error) setNotice(refreshed.error.message)
+        setVehicles(cloudVehicles); setEntries((refreshed.data || []).filter(x => !expired.some(z => z.id === x.id)))
       }
       setBusy(false)
     })()
