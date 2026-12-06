@@ -5,6 +5,7 @@ import { ArrowLeft, BusFront, Plus, Search, Download, FileSpreadsheet, FileText,
 
 type Vehicle = { id: string; vehicle_number: string; created_at?: string }
 type Entry = { id: string; vehicle_id: string; entry_date: string; route_name: string; driver: string; route_boy: string }
+type Profile = { user_id: string; username: string; role: 'admin' | 'staff'; status: 'pending' | 'approved' | 'rejected' }
 const STORAGE = 'akp-seetha-roadlines-v1'
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -13,6 +14,8 @@ const today = () => { const d = new Date(); const local = new Date(d.getTime() -
 const uid = () => crypto.randomUUID()
 const loginEmail = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@staff.seetharoadlines.com'
 const pinPassword = (pin: string) => 'SeethaRoadlines-' + pin + '!'
+const ADMIN_USERNAME = 'Mohammed@123'
+const ADMIN_EMAIL = 'mohammed123@staff.seetharoadlines.com'
 const readLocal = () => { try { return JSON.parse(localStorage.getItem(STORAGE) || '{"vehicles":[],"entries":[]}') as { vehicles: Vehicle[]; entries: Entry[] } } catch { return { vehicles: [], entries: [] } } }
 
 export default function App() {
@@ -25,6 +28,11 @@ export default function App() {
   const [vehicleNumber, setVehicleNumber] = useState('')
   const [form, setForm] = useState({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
   const [user, setUser] = useState<any>(null)
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [authKind, setAuthKind] = useState<'staff' | 'admin'>('staff')
+  const [adminPassword, setAdminPassword] = useState('')
+  const [adminView, setAdminView] = useState(false)
+  const [staffRequests, setStaffRequests] = useState<Profile[]>([])
   const [authReady, setAuthReady] = useState(!supabase)
   const [username, setUsername] = useState('')
   const [pin, setPin] = useState('')
@@ -33,7 +41,7 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [localReady, setLocalReady] = useState(false)
   const [notice, setNotice] = useState('')
-  const cloud = !!supabase && !!user
+  const cloud = !!supabase && !!user && profile?.status === 'approved'
 
   useEffect(() => {
     if (!supabase) {
@@ -55,6 +63,18 @@ export default function App() {
     })
     return () => listener.subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (!supabase || !user) { setProfile(null); return }
+    let cancelled = false
+    supabase.from('profiles').select('user_id,username,role,status').eq('user_id', user.id).maybeSingle().then(({data,error}) => {
+      if (cancelled) return
+      if (error) setNotice(error.message)
+      setProfile(data as Profile | null)
+    })
+    return () => { cancelled = true }
+  }, [user?.id])
+  useEffect(() => { if (profile?.role === 'admin') loadStaffRequests() }, [profile?.role])
 
   useEffect(() => {
     if (!cloud || !supabase) return
@@ -96,17 +116,59 @@ export default function App() {
   }
   async function submitAuth() {
     if (!supabase) return
-    const cleanName = username.trim().toLowerCase()
-    if (!/^[a-z0-9._-]{3,24}$/.test(cleanName)) { setNotice('Username must be 3–24 characters and use only letters, numbers, dots, underscores or hyphens.'); return }
-    if (!/^\d{4}$/.test(pin)) { setNotice('Please enter your 4-digit PIN.'); return }
     setBusy(true); setNotice('')
+    if (authKind === 'admin') {
+      const result = await supabase.auth.signInWithPassword({ email: ADMIN_EMAIL, password: adminPassword })
+      if (result.error) setNotice('Admin sign-in failed. Check the admin username and password.')
+      else { setUser(result.data.user); setAuthOpen(false); setAdminPassword(''); setNotice('') }
+      setBusy(false); return
+    }
+    const cleanName = username.trim().toLowerCase()
+    if (!/^[a-z0-9._-]{3,24}$/.test(cleanName)) { setNotice('Staff username must be 3–24 characters and use only letters, numbers, dots, underscores or hyphens.'); setBusy(false); return }
+    if (!/^\d{4}$/.test(pin)) { setNotice('Please enter your 4-digit PIN.'); setBusy(false); return }
     const email = loginEmail(cleanName)
     const password = pinPassword(pin)
-    const result = authMode === 'signup' ? await supabase.auth.signUp({ email, password, options: { data: { username: cleanName } } }) : await supabase.auth.signInWithPassword({ email, password })
-    if (result.error) setNotice(result.error.message)
-    else if (authMode === 'signup' && !result.data.session) setNotice('Account created, but Supabase email confirmation is enabled. Disable email confirmations in Supabase Authentication settings, then sign in again.')
-    else { setUser(result.data.user); setAuthOpen(false); setUsername(''); setPin(''); setNotice('') }
+    if (authMode === 'signup') {
+      const result = await supabase.auth.signUp({ email, password, options: { data: { username: cleanName } } })
+      if (result.error) setNotice(result.error.message)
+      else if (!result.data.session || !result.data.user) setNotice('Account created. Ask the admin to approve it, then sign in after approval. If email confirmation is enabled, disable it in Supabase Authentication settings.')
+      else {
+        const {error} = await supabase.from('profiles').insert({ user_id: result.data.user.id, username: cleanName, role: 'staff', status: 'pending' })
+        if (error) setNotice(error.message)
+        else setNotice('Account request sent. Please wait for admin approval before signing in.')
+        await supabase.auth.signOut()
+      }
+    } else {
+      const result = await supabase.auth.signInWithPassword({ email, password })
+      if (result.error) setNotice(result.error.message)
+      else {
+        const {data: p,error} = await supabase.from('profiles').select('status,role').eq('user_id',result.data.user.id).maybeSingle()
+        if (error || !p) { await supabase.auth.signOut(); setNotice('Your account profile is not set up. Please contact the admin.') }
+        else if (p.status !== 'approved') { await supabase.auth.signOut(); setNotice(p.status === 'pending' ? 'Your account is waiting for admin approval.' : 'Your account request was rejected. Contact the admin.') }
+        else { setUser(result.data.user); setAuthOpen(false); setUsername(''); setPin(''); setNotice('') }
+      }
+    }
     setBusy(false)
+  }
+  async function loadStaffRequests() {
+    if (!supabase || profile?.role !== 'admin') return
+    const {data,error} = await supabase.from('profiles').select('user_id,username,role,status').eq('role','staff').eq('status','pending').order('username')
+    if (error) setNotice(error.message)
+    else setStaffRequests((data || []) as Profile[])
+  }
+  async function decideRequest(userId: string, status: 'approved' | 'rejected') {
+    if (!supabase || profile?.role !== 'admin') return
+    const {error} = await supabase.from('profiles').update({status}).eq('user_id',userId)
+    if (error) setNotice(error.message)
+    else { setNotice(status === 'approved' ? 'Staff member approved.' : 'Staff request rejected.'); await loadStaffRequests() }
+  }
+  async function changeAdminPassword() {
+    if (!supabase || profile?.role !== 'admin') return
+    const next = window.prompt('Enter a new admin password (at least 8 characters):')
+    if (!next) return
+    if (next.length < 8) { setNotice('Password must be at least 8 characters.'); return }
+    const {error} = await supabase.auth.updateUser({password:next})
+    setNotice(error ? error.message : 'Admin password updated.')
   }
   async function addVehicle() {
     const number = vehicleNumber.trim().toUpperCase()
