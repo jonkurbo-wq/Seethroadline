@@ -9,7 +9,6 @@ const STORAGE = 'akp-seetha-roadlines-v1'
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const supabase: SupabaseClient | null = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
-const starter = ['3127', '4757', '4625', '7543']
 const today = () => { const d = new Date(); const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return local.toISOString().slice(0, 10) }
 const uid = () => crypto.randomUUID()
 const loginEmail = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@staff.seetharoadlines.com'
@@ -38,12 +37,10 @@ export default function App() {
 
   useEffect(() => {
     if (!supabase) {
-      const data = readLocal()
-      const vs = data.vehicles.length ? data.vehicles : starter.map(vehicle_number => ({ id: uid(), vehicle_number }))
-      const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
-      const kept = data.entries.filter(e => new Date(e.entry_date + 'T00:00:00') >= cutoff)
-      setVehicles(vs); setEntries(kept)
-      localStorage.setItem(STORAGE, JSON.stringify({ vehicles: vs, entries: kept }))
+      // Start with a clean fleet and remove the old local route records.
+      localStorage.removeItem(STORAGE)
+      setVehicles([])
+      setEntries([])
       setLocalReady(true)
       return
     }
@@ -68,41 +65,9 @@ export default function App() {
       if (cancelled) return
       if (v.error || e.error) setNotice(v.error?.message || e.error?.message || 'Could not load cloud data')
       else {
-        let cloudVehicles = v.data || []
-        if (!cloudVehicles.length) {
-          const seeded = await supabase!.from('vehicles').insert(starter.map(vehicle_number => ({ vehicle_number, user_id: user.id }))).select()
-          if (seeded.error) setNotice(seeded.error.message)
-          else cloudVehicles = seeded.data || []
-        }
-
-        // Bring forward any records previously saved in this browser before cloud sync was configured.
-        const localData = readLocal()
-        if ((localData.vehicles.length || localData.entries.length) && cloudVehicles.length) {
-          const vehicleMap = new Map<string, string>(cloudVehicles.map(vehicle => [vehicle.vehicle_number.toUpperCase(), vehicle.id] as [string, string]))
-          let migrationError: string | null = null
-          for (const localVehicle of localData.vehicles) {
-            if (!vehicleMap.has(localVehicle.vehicle_number.toUpperCase())) {
-              const created = await supabase!.from('vehicles')
-                .insert({ vehicle_number: localVehicle.vehicle_number, user_id: user.id })
-                .select().single()
-              if (created.error) { migrationError = created.error.message; break }
-              vehicleMap.set(localVehicle.vehicle_number.toUpperCase(), created.data.id)
-              cloudVehicles = [...cloudVehicles, created.data]
-            }
-          }
-          if (!migrationError) {
-            const migrated = localData.entries.flatMap(entry => {
-              const vehicleId = vehicleMap.get((localData.vehicles.find(vehicle => vehicle.id === entry.vehicle_id)?.vehicle_number || '').toUpperCase())
-              return vehicleId ? [{ user_id: user.id, vehicle_id: vehicleId, entry_date: entry.entry_date, route_name: entry.route_name, driver: entry.driver, route_boy: entry.route_boy || '' }] : []
-            })
-            if (migrated.length) {
-              const inserted = await supabase!.from('route_entries').insert(migrated)
-              if (inserted.error) migrationError = inserted.error.message
-            }
-          }
-          if (migrationError) setNotice('Your earlier device records could not all be moved: ' + migrationError)
-          else localStorage.removeItem(STORAGE)
-        }
+        // Do not seed demo vehicles or restore old browser data into the fresh fleet.
+        localStorage.removeItem(STORAGE)
+        const cloudVehicles = v.data || []
 
         const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
         const expired = (e.data || []).filter(x => new Date(x.entry_date + 'T00:00:00') < cutoff)
