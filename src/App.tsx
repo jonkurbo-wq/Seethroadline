@@ -252,6 +252,27 @@ export default function App() {
       setBusy(false)
     }
   }
+  async function deleteVehicle(vehicle: Vehicle) {
+    const count = entries.filter(e => e.vehicle_id === vehicle.id).length
+    const detail = count ? ' and its ' + count + ' route entr' + (count === 1 ? 'y' : 'ies') : ''
+    if (!confirm('Delete vehicle ' + vehicle.vehicle_number + detail + '? The deleted data will be kept in the admin recovery archive.')) return
+    setBusy(true); setNotice('')
+    try {
+      if (cloud && supabase) {
+        const result = await supabase.from('vehicles').delete().eq('id', vehicle.id)
+        if (result.error) throw result.error
+        await refreshCloud()
+        await loadDeletedRecords()
+      } else {
+        setVehicles(old => old.filter(v => v.id !== vehicle.id))
+        setEntries(old => old.filter(e => e.vehicle_id !== vehicle.id))
+      }
+      setActive(null)
+      setNotice('Vehicle deleted. Its vehicle and route records are available in the admin recovery archive.')
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not delete this vehicle.')
+    } finally { setBusy(false) }
+  }
   async function deleteEntry(entry: Entry) {
     if (!confirm('Move this route entry to the admin recovery archive? An administrator can restore it.')) return
     if (cloud && supabase) { const { error } = await supabase.from('route_entries').delete().eq('id', entry.id); if (error) { setNotice(error.message); return } }
@@ -286,7 +307,7 @@ export default function App() {
         {!vehicles.length && <p className="empty">No vehicles yet. Add your first vehicle to begin.</p>}
       </> : <>
         <button className="back-link" onClick={() => {setActive(null);setQuery('')}}><ArrowLeft size={17}/> All vehicles</button>
-        <section className="vehicle-hero"><div><div className="eyebrow">VEHICLE LOGBOOK</div><h1>{current.vehicle_number}</h1><p>Daily route & crew records</p></div><div className="big-bus"><BusFront size={74} strokeWidth={1.2}/></div></section>
+        <section className="vehicle-hero"><div><div className="eyebrow">VEHICLE LOGBOOK</div><h1>{current.vehicle_number}</h1><p>Daily route & crew records</p><button className="export-btn" style={{marginTop:12,color:"#b42318",borderColor:"#f2c7c4"}} disabled={busy} onClick={() => deleteVehicle(current)}><Trash2 size={16}/> Delete vehicle</button></div><div className="big-bus"><BusFront size={74} strokeWidth={1.2}/></div></section>
         <div className="stats-grid"><div className="stat"><span><Route size={17}/></span><strong>{stats.total}</strong><small>Total entries</small></div><div className="stat"><span><CalendarDays size={17}/></span><strong>{stats.month}</strong><small>This month</small></div><div className="stat"><span><Users size={17}/></span><strong>{stats.drivers}</strong><small>Drivers recorded</small></div></div>
         <div className="section-heading entries-heading"><div><div className="eyebrow">RECORDS</div><h2>Route entries</h2></div><button className="primary-btn" onClick={() => {setEditing(null);setForm({entry_date:today(),route_name:'',driver:'',route_boy:''});setModal('entry')}}><Plus size={18}/> Add entry</button></div>
         <div className="toolbar"><div className="search-wrap"><Search size={18}/><input placeholder="Search route, driver or date..." value={query} onChange={e => setQuery(e.target.value)}/></div><div className="export-actions"><button className="export-btn" onClick={pdfExport} disabled={!currentEntries.length}><FileText size={16}/> PDF</button><button className="export-btn" onClick={csvExport} disabled={!currentEntries.length}><FileSpreadsheet size={16}/> CSV</button></div></div>
