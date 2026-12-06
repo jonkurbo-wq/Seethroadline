@@ -12,7 +12,7 @@ const supabase: SupabaseClient | null = supabaseUrl && supabaseKey ? createClien
 const starter = ['3127', '4757', '4625', '7543']
 const today = () => { const d = new Date(); const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return local.toISOString().slice(0, 10) }
 const uid = () => crypto.randomUUID()
-const loginEmail = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@login.seetharoadlines.invalid'
+const loginEmail = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@staff.seetharoadlines.com'
 const pinPassword = (pin: string) => 'SeethaRoadlines-' + pin + '!'
 const readLocal = () => { try { return JSON.parse(localStorage.getItem(STORAGE) || '{"vehicles":[],"entries":[]}') as { vehicles: Vehicle[]; entries: Entry[] } } catch { return { vehicles: [], entries: [] } } }
 
