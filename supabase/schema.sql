@@ -24,17 +24,25 @@ create index if not exists route_entries_user_date_idx
 alter table public.vehicles enable row level security;
 alter table public.route_entries enable row level security;
 
+-- All authenticated staff share one fleet and its route records.
 drop policy if exists "Users manage their own vehicles" on public.vehicles;
-create policy "Users manage their own vehicles"
-  on public.vehicles for all to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
 drop policy if exists "Users manage their own route entries" on public.route_entries;
-create policy "Users manage their own route entries"
+drop policy if exists "Authenticated staff share vehicles" on public.vehicles;
+drop policy if exists "Authenticated staff share route entries" on public.route_entries;
+
+create policy "Authenticated staff share vehicles"
+  on public.vehicles for all to authenticated
+  using (true)
+  with check (true);
+
+create policy "Authenticated staff share route entries"
   on public.route_entries for all to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using (true)
+  with check (true);
+
+-- Vehicle numbers are unique across the whole shared fleet.
+create unique index if not exists vehicles_number_global_idx
+  on public.vehicles (upper(vehicle_number));
 
 -- Run daily at 02:15 UTC; keep the most recent year of route entries.
 create extension if not exists pg_cron with schema extensions;
