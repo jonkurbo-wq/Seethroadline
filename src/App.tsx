@@ -133,7 +133,7 @@ export default function App() {
     if (!supabase) return
     const cleanName = username.trim().toLowerCase()
     if (!/^[a-z0-9._-]{3,24}$/.test(cleanName)) { setNotice('Username must be 3–24 characters and use only letters, numbers, dots, underscores or hyphens.'); return }
-    if (!/^\\d{4}$/.test(pin)) { setNotice('Please enter your 4-digit PIN.'); return }
+    if (!/^\d{4}$/.test(pin)) { setNotice('Please enter your 4-digit PIN.'); return }
     setBusy(true); setNotice('')
     const email = loginEmail(cleanName)
     const password = pinPassword(pin)
