@@ -56,6 +56,34 @@ grant select, insert, update on public.profiles to authenticated;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.is_approved_user() to authenticated;
 
+
+-- Automatically create a pending profile for every new Auth account, including
+-- accounts that need email confirmation before the user receives a session.
+create or replace function public.handle_new_staff_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  insert into public.profiles (user_id, username, role, status)
+  values (
+    new.id,
+    coalesce(nullif(new.raw_user_meta_data->>'username',''), split_part(new.email,'@',1)),
+    'staff',
+    'pending'
+  )
+  on conflict (user_id) do nothing;
+  return new;
+end;
+$;
+
+drop trigger if exists on_auth_user_created_profile on auth.users;
+create trigger on_auth_user_created_profile
+  after insert on auth.users
+  for each row execute procedure public.handle_new_staff_profile();
+
+
 -- Existing accounts are treated as already-approved staff so current users are not locked out.
 insert into public.profiles (user_id, username, role, status)
 select
