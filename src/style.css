@@ -59,3 +59,15 @@
     white-space: nowrap;
   }
 }
+
+
+/* Admin and approval screens */
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:4px;background:#f1f3f6;border-radius:10px;margin:0 0 18px}
+.auth-tabs button{border:0;background:transparent;color:#687689;border-radius:7px;padding:10px;font:700 12px 'DM Sans';cursor:pointer}
+.auth-tabs button.selected{background:#fff;color:#17243a;box-shadow:0 1px 5px #15243a16}
+.admin-panel{min-height:360px}
+.admin-panel .row-actions{justify-content:flex-start;gap:8px}
+.admin-panel .row-actions button{font:700 11px 'DM Sans';padding:7px 10px;background:#f2f5f8;color:#3e526c}
+.admin-panel .row-actions button:first-child{background:#e7f5ec;color:#237548}
+.admin-panel .row-actions button:last-child{background:#fff0ed;color:#a34a3b}
+@media(max-width:520px){.auth-tabs button{min-height:42px}.admin-panel .section-heading{align-items:flex-start;gap:8px}.admin-panel .section-heading .outline-btn{font-size:10px;padding:9px}}
