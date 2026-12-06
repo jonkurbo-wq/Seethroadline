@@ -12,6 +12,8 @@ const supabase: SupabaseClient | null = supabaseUrl && supabaseKey ? createClien
 const starter = ['3127', '4757', '4625', '7543']
 const today = () => { const d = new Date(); const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return local.toISOString().slice(0, 10) }
 const uid = () => crypto.randomUUID()
+const loginEmail = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@login.seetharoadlines.invalid'
+const pinPassword = (pin: string) => 'SeethaRoadlines-' + pin + '!'
 const readLocal = () => { try { return JSON.parse(localStorage.getItem(STORAGE) || '{"vehicles":[],"entries":[]}') as { vehicles: Vehicle[]; entries: Entry[] } } catch { return { vehicles: [], entries: [] } } }
 
 export default function App() {
@@ -25,8 +27,9 @@ export default function App() {
   const [form, setForm] = useState({ entry_date: today(), route_name: '', driver: '', route_boy: '' })
   const [user, setUser] = useState<any>(null)
   const [authReady, setAuthReady] = useState(!supabase)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [username, setUsername] = useState('')
+  const [pin, setPin] = useState('')
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
   const [authOpen, setAuthOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [localReady, setLocalReady] = useState(false)
@@ -126,13 +129,18 @@ export default function App() {
     if (v.error || e.error) throw new Error(v.error?.message || e.error?.message)
     setVehicles(v.data || []); setEntries(e.data || [])
   }
-  async function signIn(signUp = false) {
+  async function submitAuth() {
     if (!supabase) return
+    const cleanName = username.trim().toLowerCase()
+    if (!/^[a-z0-9._-]{3,24}$/.test(cleanName)) { setNotice('Username must be 3–24 characters and use only letters, numbers, dots, underscores or hyphens.'); return }
+    if (!/^\\d{4}$/.test(pin)) { setNotice('Please enter your 4-digit PIN.'); return }
     setBusy(true); setNotice('')
-    const result = signUp ? await supabase.auth.signUp({ email, password }) : await supabase.auth.signInWithPassword({ email, password })
+    const email = loginEmail(cleanName)
+    const password = pinPassword(pin)
+    const result = authMode === 'signup' ? await supabase.auth.signUp({ email, password, options: { data: { username: cleanName } } }) : await supabase.auth.signInWithPassword({ email, password })
     if (result.error) setNotice(result.error.message)
-    else if (signUp && !result.data.session) setNotice('Account created. Check your email to confirm, then sign in.')
-    else { setUser(result.data.user); setAuthOpen(false); setNotice('') }
+    else if (authMode === 'signup' && !result.data.session) setNotice('Account created, but Supabase email confirmation is enabled. Disable email confirmations in Supabase Authentication settings, then sign in again.')
+    else { setUser(result.data.user); setAuthOpen(false); setUsername(''); setPin(''); setNotice('') }
     setBusy(false)
   }
   async function addVehicle() {
@@ -195,7 +203,7 @@ export default function App() {
     <header className="topbar"><div className="brand"><div className="brand-mark"><BusFront size={23}/></div><div><strong>AKP LOG BOOK</strong><span>SEETHA ROADLINES</span></div></div><div className="top-actions"><span className="storage-status"><span className={cloud ? 'dot online' : 'dot'} />{cloud ? 'Cloud sync' : supabase ? 'Sign in to sync' : 'This device'}</span>{supabase ? user ? <button className="icon-btn" title="Sign out" onClick={() => supabase.auth.signOut()}><LogOut size={18}/></button> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><LogIn size={16}/> Sign in</button> : null}</div></header>
     <main className="main">
       {notice && <div className="notice">{notice}<button onClick={() => setNotice('')}><X size={15}/></button></div>}
-      {!authReady ? <section className="cloud-gate"><div className="eyebrow">PLEASE WAIT</div><h2>Opening your logbook…</h2><p>Checking your saved session.</p></section> : supabase && !user ? <section className="cloud-gate"><div className="cloud-gate-icon"><Cloud size={28}/></div><div className="eyebrow">SECURE CLOUD LOGBOOK</div><h2>Sign in once to open your fleet</h2><p>Your records are stored safely in Supabase. Sign in with the same account on each device. Your session is remembered after refreshing, so you normally won't need to sign in again on this browser.</p><button className="primary-btn" onClick={() => setAuthOpen(true)}><LogIn size={17}/> Sign in to continue</button></section> : !current ? <>
+      {!authReady ? <section className="cloud-gate"><div className="eyebrow">PLEASE WAIT</div><h2>Opening your logbook…</h2><p>Checking your saved session.</p></section> : supabase && !user ? <section className="cloud-gate"><div className="cloud-gate-icon"><Cloud size={28}/></div><div className="eyebrow">SECURE CLOUD LOGBOOK</div><h2>Sign in to your fleet</h2><p>Each staff member can create a username and 4-digit PIN. Everyone who signs in shares the same vehicle logbook and records.</p><button className="primary-btn" onClick={() => setAuthOpen(true)}><LogIn size={17}/> Sign in / Create account</button></section> : !current ? <>
         <section className="hero"><div className="eyebrow">FLEET MANAGEMENT</div><h1>Your fleet,<br/><em>well documented.</em></h1><p>Keep every route, driver and daily movement in one simple logbook.</p><div className="hero-art"><div className="road-line"/><Truck size={104} strokeWidth={1.15}/></div></section>
         <div className="section-heading"><div><div className="eyebrow">YOUR FLEET</div><h2>Vehicles <span className="count">{vehicles.length}</span></h2></div><button className="primary-btn" onClick={() => setModal('vehicle')}><Plus size={18}/> Add vehicle</button></div>
         <div className="search-wrap"><Search size={18}/><input placeholder="Search vehicle number..." value={query} onChange={e => setQuery(e.target.value)}/></div>
@@ -217,7 +225,7 @@ export default function App() {
     {modal && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setModal(null)}}><div className="modal"><div className="modal-head"><div><div className="eyebrow">{modal === 'vehicle' ? 'FLEET SETUP' : 'DAILY RECORD'}</div><h2>{modal === 'vehicle' ? 'Add a vehicle' : editing ? 'Edit route entry' : 'New route entry'}</h2></div><button className="icon-btn" onClick={() => setModal(null)}><X size={20}/></button></div>
       {modal === 'vehicle' ? <><label>Vehicle number</label><input className="field" autoFocus placeholder="e.g. KA 01 AB 1234" value={vehicleNumber} onChange={e => setVehicleNumber(e.target.value)} onKeyDown={e => e.key==='Enter' && addVehicle()}/><p className="field-hint">Use the vehicle registration number or your fleet number.</p><button className="primary-btn full" onClick={addVehicle}><Plus size={17}/> Create vehicle logbook</button></> : <><label>Date</label><input className="field" type="date" value={form.entry_date} onChange={e => setField('entry_date',e.target.value)}/><label>Route name</label><input className="field" placeholder="Enter route name" value={form.route_name} onChange={e => setField('route_name',e.target.value)}/><label>Driver</label><input className="field" placeholder="Enter driver name" value={form.driver} onChange={e => setField('driver',e.target.value)}/><label>Route boy</label><input className="field" placeholder="Enter route boy name" value={form.route_boy} onChange={e => setField('route_boy',e.target.value)}/><button className="primary-btn full" disabled={busy || !form.route_name.trim() || !form.driver.trim()} onClick={saveEntry}>{busy ? 'Saving...' : editing ? 'Save changes' : 'Save route entry'}</button></>}
     </div></div>}
-    {authOpen && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setAuthOpen(false)}}><div className="modal"><div className="modal-head"><div><div className="eyebrow">CLOUD STORAGE</div><h2>Sign in to sync</h2></div><button className="icon-btn" onClick={() => setAuthOpen(false)}><X size={20}/></button></div><p className="field-hint">Create an account or sign in to keep your logbook synced across devices.</p><label>Email</label><input className="field" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/><label>Password</label><input className="field" type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 6 characters"/><button className="primary-btn full" disabled={busy || !email || password.length<6} onClick={() => signIn(false)}><LogIn size={16}/> Sign in</button><button className="text-btn" disabled={busy || !email || password.length<6} onClick={() => signIn(true)}>Create a new account</button></div></div>}
+    {authOpen && <div className="modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)setAuthOpen(false)}}><div className="modal"><div className="modal-head"><div><div className="eyebrow">STAFF ACCESS</div><h2>{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2></div><button className="icon-btn" onClick={() => setAuthOpen(false)}><X size={20}/></button></div><p className="field-hint">Use your own username and 4-digit PIN. All staff accounts access the same Seetha Roadlines logbook.</p><label>Username</label><input className="field" autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} placeholder="Choose a username (3–24 characters)"/><label>4-digit PIN</label><input className="field" type="password" inputMode="numeric" autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} maxLength={4} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0,4))} placeholder="Enter 4 digits"/><button className="primary-btn full" disabled={busy || username.trim().length<3 || pin.length!==4} onClick={submitAuth}><LogIn size={16}/> {busy ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Sign in'}</button><button className="text-btn" disabled={busy} onClick={() => {setAuthMode(authMode === 'signup' ? 'signin' : 'signup');setNotice('')}}>{authMode === 'signup' ? 'Already have an account? Sign in' : 'New staff member? Create account'}</button></div></div>}
     {busy && <div className="sync-indicator"><Cloud size={14}/> Syncing…</div>}
   </div>
 }
