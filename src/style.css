@@ -3,3 +3,59 @@
 @media(max-width:800px){.vehicle-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.main{padding:28px 20px}.hero{padding:36px 30px}.hero-art{right:4%;opacity:.35}.topbar{padding:0 20px}}@media(max-width:520px){.topbar{height:66px}.storage-status{font-size:10px}.main{padding:22px 15px}.hero{min-height:255px;padding:32px 24px}.hero-art{right:-4%;bottom:25px}.section-heading h2{font-size:22px}.primary-btn{padding:11px 12px;font-size:11px}.vehicle-grid{gap:10px}.vehicle-card,.add-card{padding:14px;min-height:150px}.vehicle-card>strong{font-size:23px}.vehicle-hero{padding:25px 22px}.vehicle-hero h1{font-size:35px}.big-bus{padding:0}.big-bus svg{width:55px}.stats-grid{gap:8px}.stat{padding:11px 9px;grid-template-columns:29px 1fr;column-gap:7px}.stat>span{width:28px;height:28px}.stat strong{font-size:18px}.stat small{font-size:9px}.toolbar{align-items:stretch;flex-direction:column}.export-actions{justify-content:flex-end}footer{gap:12px;flex-direction:column}.entries-heading{margin-top:10px}}
 
 .cloud-gate{max-width:560px;margin:72px auto;padding:42px 34px;text-align:center;background:#fff;border:1px solid #e5e9ef;border-radius:18px;box-shadow:0 12px 34px #15243a0b}.cloud-gate h2{font:800 25px Manrope;margin:12px 0;color:#17243a}.cloud-gate p{font-size:14px;line-height:1.7;color:#718096;margin:0 auto 22px;max-width:440px}.cloud-gate-icon{width:58px;height:58px;margin:0 auto 18px;border-radius:16px;background:#f5f0e6;color:#ad8038;display:grid;place-items:center}
+
+
+/* Mobile-first modal and form fixes */
+@media (max-width: 600px) {
+  .modal-backdrop {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+  }
+  .modal {
+    width: 100%;
+    max-width: 480px;
+    max-height: calc(100vh - 28px);
+    max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 22px 18px;
+    margin: auto 0;
+  }
+  .modal label {
+    font-size: 13px;
+    margin-top: 17px;
+  }
+  .modal .field {
+    height: 50px;
+    min-height: 50px;
+    font-size: 16px;
+    padding: 0 14px;
+    touch-action: manipulation;
+  }
+  .modal .primary-btn.full {
+    min-height: 50px;
+    font-size: 14px;
+    margin-top: 22px;
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+  }
+  .modal-head .icon-btn {
+    min-width: 42px;
+    min-height: 42px;
+    justify-content: center;
+  }
+  .section-heading.entries-heading {
+    align-items: center;
+    gap: 10px;
+  }
+  .entries-heading .primary-btn {
+    min-height: 44px;
+    white-space: nowrap;
+  }
+}
