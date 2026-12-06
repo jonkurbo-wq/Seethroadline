@@ -6,6 +6,7 @@ import { ArrowLeft, BusFront, Plus, Search, Download, FileSpreadsheet, FileText,
 type Vehicle = { id: string; vehicle_number: string; created_at?: string }
 type Entry = { id: string; vehicle_id: string; entry_date: string; route_name: string; driver: string; route_boy: string }
 type Profile = { user_id: string; username: string; role: 'admin' | 'staff'; status: 'pending' | 'approved' | 'rejected' }
+type DeletedRecord = { id: string; table_name: 'vehicles' | 'route_entries'; record_data: any; deleted_at: string }
 const STORAGE = 'akp-seetha-roadlines-v1'
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -33,6 +34,7 @@ export default function App() {
   const [adminPassword, setAdminPassword] = useState('')
   const [adminView, setAdminView] = useState(false)
   const [staffRequests, setStaffRequests] = useState<Profile[]>([])
+  const [deletedRecords, setDeletedRecords] = useState<DeletedRecord[]>([])
   const [authReady, setAuthReady] = useState(!supabase)
   const [username, setUsername] = useState('')
   const [pin, setPin] = useState('')
@@ -74,7 +76,7 @@ export default function App() {
     })
     return () => { cancelled = true }
   }, [user?.id])
-  useEffect(() => { if (profile?.role === 'admin') loadStaffRequests() }, [profile?.role])
+  useEffect(() => { if (profile?.role === 'admin') { loadStaffRequests(); loadDeletedRecords() } }, [profile?.role])
 
   useEffect(() => {
     if (!cloud || !supabase) return
@@ -89,12 +91,7 @@ export default function App() {
         localStorage.removeItem(STORAGE)
         const cloudVehicles = v.data || []
 
-        const cutoff = new Date(); cutoff.setFullYear(cutoff.getFullYear() - 1)
-        const expired = (e.data || []).filter(x => new Date(x.entry_date + 'T00:00:00') < cutoff)
-        if (expired.length) await supabase!.from('route_entries').delete().in('id', expired.map(x => x.id))
-        const refreshed = await supabase!.from('route_entries').select('*').order('entry_date', { ascending: false })
-        if (refreshed.error) setNotice(refreshed.error.message)
-        setVehicles(cloudVehicles); setEntries((refreshed.data || []).filter(x => !expired.some(z => z.id === x.id)))
+                setVehicles(cloudVehicles); setEntries(e.data || [])
       }
       setBusy(false)
     })()
@@ -153,6 +150,21 @@ export default function App() {
     if (error) setNotice(error.message)
     else setStaffRequests((data || []) as Profile[])
   }
+  async function loadDeletedRecords() {
+    if (!supabase || profile?.role !== 'admin') return
+    const {data,error} = await supabase.from('deleted_records').select('id,table_name,record_data,deleted_at').is('restored_at',null).order('deleted_at',{ascending:false})
+    if (error) setNotice(error.message)
+    else setDeletedRecords((data || []) as DeletedRecord[])
+  }
+  async function restoreRecord(id: string) {
+    if (!supabase || profile?.role !== 'admin') return
+    if (!confirm('Restore this deleted record to the live logbook?')) return
+    setBusy(true)
+    const {error} = await supabase.rpc('restore_deleted_logbook_record',{p_deleted_record_id:id})
+    if (error) setNotice(error.message)
+    else { setNotice('Record restored successfully.'); await refreshCloud(); await loadDeletedRecords() }
+    setBusy(false)
+  }
   async function decideRequest(userId: string, status: 'approved' | 'rejected') {
     if (!supabase || profile?.role !== 'admin') return
     const {error} = await supabase.from('profiles').update({status}).eq('user_id',userId)
@@ -204,9 +216,9 @@ export default function App() {
     }
   }
   async function deleteEntry(entry: Entry) {
-    if (!confirm('Delete this route entry? This cannot be undone.')) return
+    if (!confirm('Move this route entry to the admin recovery archive? An administrator can restore it.')) return
     if (cloud && supabase) { const { error } = await supabase.from('route_entries').delete().eq('id', entry.id); if (error) { setNotice(error.message); return } }
-    setEntries(old => old.filter(e => e.id !== entry.id))
+    setEntries(old => old.filter(e => e.id !== entry.id)); if (cloud) await loadDeletedRecords()
   }
   function openEdit(e: Entry) { setEditing(e); setForm({ entry_date: e.entry_date, route_name: e.route_name, driver: e.driver, route_boy: e.route_boy }); setModal('entry') }
   function csvExport() {
@@ -224,10 +236,10 @@ export default function App() {
   const setField = (key: keyof typeof form, value: string) => setForm(old => ({ ...old, [key]: value }))
 
   return <div className="app-shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark"><BusFront size={23}/></div><div><strong>AKP LOG BOOK</strong><span>SEETHA ROADLINES</span></div></div><div className="top-actions"><span className="storage-status"><span className={cloud ? 'dot online' : 'dot'} />{cloud ? 'Cloud sync' : supabase ? 'Sign in to sync' : 'This device'}</span>{supabase ? user ? <><button className="outline-btn" hidden={profile?.role !== 'admin'} onClick={() => {setAdminView(true);loadStaffRequests()}}>Admin panel</button><button className="icon-btn" title="Sign out" onClick={() => supabase.auth.signOut()}><LogOut size={18}/></button></> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><LogIn size={16}/> Sign in</button> : null}</div></header>
+    <header className="topbar"><div className="brand"><div className="brand-mark"><BusFront size={23}/></div><div><strong>AKP LOG BOOK</strong><span>SEETHA ROADLINES</span></div></div><div className="top-actions"><span className="storage-status"><span className={cloud ? 'dot online' : 'dot'} />{cloud ? 'Cloud sync' : supabase ? 'Sign in to sync' : 'This device'}</span>{supabase ? user ? <><button className="outline-btn" hidden={profile?.role !== 'admin'} onClick={() => {setAdminView(true);loadStaffRequests();loadDeletedRecords()}}>Admin panel</button><button className="icon-btn" title="Sign out" onClick={() => supabase.auth.signOut()}><LogOut size={18}/></button></> : <button className="outline-btn" onClick={() => setAuthOpen(true)}><LogIn size={16}/> Sign in</button> : null}</div></header>
     <main className="main">
       {notice && <div className="notice">{notice}<button onClick={() => setNotice('')}><X size={15}/></button></div>}
-      {!authReady ? <section className="cloud-gate"><div className="eyebrow">PLEASE WAIT</div><h2>Opening your logbook…</h2><p>Checking your saved session.</p></section> : supabase && !user ? <section className="cloud-gate"><div className="cloud-gate-icon"><Cloud size={28}/></div><div className="eyebrow">SECURE CLOUD LOGBOOK</div><h2>Sign in to your fleet</h2><p>Each staff member can create a username and 4-digit PIN. Everyone who signs in shares the same vehicle logbook and records.</p><button className="primary-btn" onClick={() => setAuthOpen(true)}><LogIn size={17}/> Sign in / Create account</button></section> : supabase && user && !profile ? <section className="cloud-gate"><div className="eyebrow">CHECKING ACCOUNT</div><h2>Checking your access…</h2><p>Please wait while we verify your staff approval.</p></section> : profile && profile.status !== 'approved' ? <section className="cloud-gate"><div className="cloud-gate-icon"><Users size={28}/></div><div className="eyebrow">ACCOUNT APPROVAL</div><h2>{profile.status === 'pending' ? 'Waiting for admin approval' : 'Account not approved'}</h2><p>{profile.status === 'pending' ? 'Your staff account is registered, but the admin must approve it before you can open the shared logbook.' : 'Your staff account was not approved. Please contact the administrator.'}</p><button className="outline-btn" style={{color:'#35445a',borderColor:'#dfe4ea',margin:'auto'}} onClick={() => supabase?.auth.signOut()}><LogOut size={16}/> Sign out</button></section> : adminView && profile?.role === 'admin' ? <section className="admin-panel"><div className="section-heading"><div><div className="eyebrow">ADMINISTRATION</div><h2>Staff approval</h2></div><button className="outline-btn" style={{color:'#35445a',borderColor:'#dfe4ea'}} onClick={() => setAdminView(false)}>Back to logbook</button></div><p className="field-hint">New staff accounts stay locked until you approve them here.</p><div className="table-card"><div className="table-scroll"><table><thead><tr><th>USERNAME</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{staffRequests.map(r => <tr key={r.user_id}><td>{r.username}</td><td>Pending</td><td><div className="row-actions"><button onClick={() => decideRequest(r.user_id,'approved')}>Approve</button><button onClick={() => decideRequest(r.user_id,'rejected')}>Reject</button></div></td></tr>)}</tbody></table></div>{!staffRequests.length && <div className="empty-state"><strong>No pending requests</strong><p>New staff requests will appear here.</p></div>}</div><button className="export-btn" style={{marginTop:14}} onClick={changeAdminPassword}>Change admin password</button></section> : !current ? <>
+      {!authReady ? <section className="cloud-gate"><div className="eyebrow">PLEASE WAIT</div><h2>Opening your logbook…</h2><p>Checking your saved session.</p></section> : supabase && !user ? <section className="cloud-gate"><div className="cloud-gate-icon"><Cloud size={28}/></div><div className="eyebrow">SECURE CLOUD LOGBOOK</div><h2>Sign in to your fleet</h2><p>Each staff member can create a username and 4-digit PIN. Everyone who signs in shares the same vehicle logbook and records.</p><button className="primary-btn" onClick={() => setAuthOpen(true)}><LogIn size={17}/> Sign in / Create account</button></section> : supabase && user && !profile ? <section className="cloud-gate"><div className="eyebrow">CHECKING ACCOUNT</div><h2>Checking your access…</h2><p>Please wait while we verify your staff approval.</p></section> : profile && profile.status !== 'approved' ? <section className="cloud-gate"><div className="cloud-gate-icon"><Users size={28}/></div><div className="eyebrow">ACCOUNT APPROVAL</div><h2>{profile.status === 'pending' ? 'Waiting for admin approval' : 'Account not approved'}</h2><p>{profile.status === 'pending' ? 'Your staff account is registered, but the admin must approve it before you can open the shared logbook.' : 'Your staff account was not approved. Please contact the administrator.'}</p><button className="outline-btn" style={{color:'#35445a',borderColor:'#dfe4ea',margin:'auto'}} onClick={() => supabase?.auth.signOut()}><LogOut size={16}/> Sign out</button></section> : adminView && profile?.role === 'admin' ? <section className="admin-panel"><div className="section-heading"><div><div className="eyebrow">ADMINISTRATION</div><h2>Staff approval</h2></div><button className="outline-btn" style={{color:'#35445a',borderColor:'#dfe4ea'}} onClick={() => setAdminView(false)}>Back to logbook</button></div><p className="field-hint">New staff accounts stay locked until you approve them here.</p><div className="table-card"><div className="table-scroll"><table><thead><tr><th>USERNAME</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{staffRequests.map(r => <tr key={r.user_id}><td>{r.username}</td><td>Pending</td><td><div className="row-actions"><button onClick={() => decideRequest(r.user_id,'approved')}>Approve</button><button onClick={() => decideRequest(r.user_id,'rejected')}>Reject</button></div></td></tr>)}</tbody></table></div>{!staffRequests.length && <div className="empty-state"><strong>No pending requests</strong><p>New staff requests will appear here.</p></div>}</div><button className="export-btn" style={{marginTop:14}} onClick={changeAdminPassword}>Change admin password</button><div className="section-heading recovery-heading"><div><div className="eyebrow">DATA PROTECTION</div><h2>Deleted records <span className="count">{deletedRecords.length}</span></h2></div><button className="export-btn" onClick={loadDeletedRecords}>Refresh</button></div><p className="field-hint">Deleted vehicles and route entries are kept here. Restore a vehicle before restoring its route entries.</p><div className="recovery-list">{deletedRecords.map(r => <div className="recovery-item" key={r.id}><div><strong>{r.table_name === 'vehicles' ? `Vehicle · ${r.record_data.vehicle_number}` : `Route · ${r.record_data.route_name}`}</strong><span>{r.table_name === 'route_entries' ? `${r.record_data.entry_date} · ${r.record_data.driver}` : 'Vehicle record'} · Deleted {new Date(r.deleted_at).toLocaleString('en-IN')}</span></div><button className="restore-btn" disabled={busy} onClick={() => restoreRecord(r.id)}>Restore</button></div>)}{!deletedRecords.length && <div className="empty-state"><strong>Nothing in the recovery archive</strong><p>Deleted records will appear here for recovery.</p></div>}</div></section> : !current ? <>
         <section className="hero"><div className="eyebrow">FLEET MANAGEMENT</div><h1>Your fleet,<br/><em>well documented.</em></h1><p>Keep every route, driver and daily movement in one simple logbook.</p><div className="hero-art"><div className="road-line"/><Truck size={104} strokeWidth={1.15}/></div></section>
         <div className="section-heading"><div><div className="eyebrow">YOUR FLEET</div><h2>Vehicles <span className="count">{vehicles.length}</span></h2></div><button className="primary-btn" onClick={() => setModal('vehicle')}><Plus size={18}/> Add vehicle</button></div>
         <div className="search-wrap"><Search size={18}/><input placeholder="Search vehicle number..." value={query} onChange={e => setQuery(e.target.value)}/></div>
@@ -241,8 +253,8 @@ export default function App() {
         <div className="stats-grid"><div className="stat"><span><Route size={17}/></span><strong>{stats.total}</strong><small>Total entries</small></div><div className="stat"><span><CalendarDays size={17}/></span><strong>{stats.month}</strong><small>This month</small></div><div className="stat"><span><Users size={17}/></span><strong>{stats.drivers}</strong><small>Drivers recorded</small></div></div>
         <div className="section-heading entries-heading"><div><div className="eyebrow">RECORDS</div><h2>Route entries</h2></div><button className="primary-btn" onClick={() => {setEditing(null);setForm({entry_date:today(),route_name:'',driver:'',route_boy:''});setModal('entry')}}><Plus size={18}/> Add entry</button></div>
         <div className="toolbar"><div className="search-wrap"><Search size={18}/><input placeholder="Search route, driver or date..." value={query} onChange={e => setQuery(e.target.value)}/></div><div className="export-actions"><button className="export-btn" onClick={pdfExport} disabled={!currentEntries.length}><FileText size={16}/> PDF</button><button className="export-btn" onClick={csvExport} disabled={!currentEntries.length}><FileSpreadsheet size={16}/> CSV</button></div></div>
-        <div className="table-card"><div className="table-scroll"><table><thead><tr><th>DATE</th><th>ROUTE NAME</th><th>DRIVER</th><th>ROUTE BOY</th><th></th></tr></thead><tbody>{filteredEntries.map(e => <tr key={e.id}><td className="date-cell">{new Date(e.entry_date+'T00:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</td><td>{e.route_name}</td><td>{e.driver}</td><td>{e.route_boy || '—'}</td><td><div className="row-actions"><button title="Edit" onClick={() => openEdit(e)}><Pencil size={15}/></button><button title="Delete" onClick={() => deleteEntry(e)}><Trash2 size={15}/></button></div></td></tr>)}</tbody></table></div>{!filteredEntries.length && <div className="empty-state"><div><Route size={26}/></div><strong>{query ? 'No matching entries' : 'No route entries yet'}</strong><p>{query ? 'Try another search term.' : 'Add the first route record for this vehicle.'}</p>{!query && <button className="primary-btn" onClick={() => setModal('entry')}><Plus size={17}/> Add first entry</button>}</div>}</div>
-        <p className="retention-note">Records older than one year are automatically removed.</p>
+        <div className="table-card"><div className="table-scroll"><table><thead><tr><th>DATE</th><th>ROUTE NAME</th><th>DRIVER</th><th>ROUTE BOY</th><th></th></tr></thead><tbody>{filteredEntries.map(e => <tr key={e.id}><td className="date-cell" data-label="DATE">{new Date(e.entry_date+'T00:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</td><td data-label="ROUTE NAME">{e.route_name}</td><td data-label="DRIVER">{e.driver}</td><td data-label="ROUTE BOY">{e.route_boy || '—'}</td><td><div className="row-actions"><button title="Edit" onClick={() => openEdit(e)}><Pencil size={15}/></button><button title="Delete" onClick={() => deleteEntry(e)}><Trash2 size={15}/></button></div></td></tr>)}</tbody></table></div>{!filteredEntries.length && <div className="empty-state"><div><Route size={26}/></div><strong>{query ? 'No matching entries' : 'No route entries yet'}</strong><p>{query ? 'Try another search term.' : 'Add the first route record for this vehicle.'}</p>{!query && <button className="primary-btn" onClick={() => setModal('entry')}><Plus size={17}/> Add first entry</button>}</div>}</div>
+        <p className="retention-note">Records older than one year are moved to the administrator recovery archive.</p>
       </>}
       <footer><span>AKP LOG BOOK <b>·</b> SEETHA ROADLINES</span><span>Simple records. Smoother journeys.</span></footer>
     </main>
